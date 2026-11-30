@@ -12,5 +12,6 @@ namespace Application.Models
         public int ClientId { get; set; }
         public string ClientName { get; set; } = string.Empty;
         public bool IsSuspended { get; set; }
+        public Uri? ImageUrl { get; set; }
     }
 }

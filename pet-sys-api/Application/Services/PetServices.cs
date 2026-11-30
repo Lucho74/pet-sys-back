@@ -43,6 +43,7 @@ namespace Application.Services
             {
                 throw new KeyNotFoundException($"Pet with id {id} was not found.");
             }
+            var imageUrls = await GetPetImageUrlsAsync(new[] { pet });
 
             return new PetDetailDTO
             {
@@ -55,7 +56,8 @@ namespace Application.Services
                 BirthDate = pet.BirthDate,
                 ClientId = pet.ClientId,
                 ClientName = pet.Client.User.FullName,
-                IsSuspended = pet.IsSuspended
+                IsSuspended = pet.IsSuspended,
+                ImageUrl = imageUrls.TryGetValue(pet.Id, out var imageUrl) ? imageUrl : null
             };
         }
 
@@ -110,7 +112,8 @@ namespace Application.Services
                 BreedName = breed.Name,
                 BirthDate = created.BirthDate,
                 ClientId = created.ClientId,
-                IsSuspended = created.IsSuspended
+                IsSuspended = created.IsSuspended,
+                ImageUrl = null
             };
         }
 
@@ -194,6 +197,8 @@ namespace Application.Services
             }
 
             var pets = await _petRepository.GetByClientIdAsync(clientId);
+            var imageUrls = await GetPetImageUrlsAsync(pets);
+
             return pets.Select(pet => new PetDTO
             {
                 Id = pet.Id,
@@ -205,7 +210,10 @@ namespace Application.Services
                 BirthDate = pet.BirthDate,
                 ClientId = pet.ClientId,
                 ClientName = pet.Client.User.FullName,
-                IsSuspended = pet.IsSuspended
+                IsSuspended = pet.IsSuspended,
+                ImageUrl = imageUrls.TryGetValue(pet.Id, out var imageUrl)
+                    ? imageUrl
+                    : null
             });
         }
         public async Task SuspendPetAsync(int id)
@@ -283,6 +291,7 @@ namespace Application.Services
             }
 
             var page = await _petRepository.GetPagedAsync(q);
+            var imageUrls = await GetPetImageUrlsAsync(page.Items);
 
             var items = page.Items.Select(pet => new PetDTO
             {
@@ -295,10 +304,32 @@ namespace Application.Services
                 BirthDate = pet.BirthDate,
                 ClientId = pet.ClientId,
                 ClientName = pet.Client.User.FullName,
-                IsSuspended = pet.IsSuspended
+                IsSuspended = pet.IsSuspended,
+                ImageUrl = imageUrls.TryGetValue(pet.Id, out var imageUrl)
+                    ? imageUrl
+                    : null
             }).ToList();
 
             return new PaginatedList<PetDTO>(items, page.PageIndex, page.TotalPages);
+        }
+
+        private async Task<IReadOnlyDictionary<int, Uri>> GetPetImageUrlsAsync(IEnumerable<Pet> pets)
+        {
+            var petsWithImages = pets
+                .Where(pet => !string.IsNullOrWhiteSpace(pet.BlobImage))
+                .ToArray();
+
+            if (petsWithImages.Length == 0)
+            {
+                return new Dictionary<int, Uri>();
+            }
+
+            var urlsByBlobName = await _azureBlobStorage.GetReadUrlsAsync(
+                petsWithImages.Select(pet => pet.BlobImage!).Distinct());
+
+            return petsWithImages
+                .Where(pet => urlsByBlobName.ContainsKey(pet.BlobImage!))
+                .ToDictionary(pet => pet.Id, pet => urlsByBlobName[pet.BlobImage!]);
         }
 
         private async Task<Breed> GetBreedAsync(int breedId)
@@ -387,29 +418,6 @@ namespace Application.Services
                 throw new KeyNotFoundException($"Pet with id {petId} was not found.");
             }
         }
-        public async Task<Uri> GetImageUrlAsync(int petId, CancellationToken cancellationToken = default)
-        {
-            var callerId = _currentUser.Id;
-            var callerRole = _currentUser.Role;
 
-            if (!callerId.HasValue || !callerRole.HasValue)
-            {
-                throw new UnauthorizedAccessException("A valid current user is required.");
-            }
-
-            var pet = await _petRepository.GetByIdAsync(petId);
-
-            if (pet == null || !AccessRules.CanReadPet(callerId.Value, callerRole.Value, pet.ClientId))
-            {
-                throw new KeyNotFoundException($"Pet with id {petId} was not found.");
-            }
-
-            if (string.IsNullOrWhiteSpace(pet.BlobImage))
-            {
-                throw new KeyNotFoundException($"Image for pet with id {petId} was not found.");
-            }
-
-            return await _azureBlobStorage.GetReadUrlAsync(pet.BlobImage, cancellationToken);
-        }
     }
 }

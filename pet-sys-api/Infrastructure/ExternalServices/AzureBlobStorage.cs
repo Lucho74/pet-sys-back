@@ -21,8 +21,33 @@ namespace Infrastructure.ExternalServices
         }
         public async Task<Uri> GetReadUrlAsync(string blobName, CancellationToken cancellationToken = default)
         {
-            var blobClient = _containerClient.GetBlobClient(blobName);
             var serviceClient = _containerClient.GetParentBlobServiceClient();
+            var delegationKey = await GetDelegationKeyAsync(serviceClient, cancellationToken);
+            return BuildReadUrl(blobName, delegationKey, serviceClient);
+        }
+
+        public async Task<IReadOnlyDictionary<string, Uri>> GetReadUrlsAsync(IEnumerable<string> blobNames, CancellationToken cancellationToken = default)
+        {
+            var names = blobNames
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Distinct()
+                .ToArray();
+
+            if (names.Length == 0)
+            {
+                return new Dictionary<string, Uri>();
+            }
+
+            var serviceClient = _containerClient.GetParentBlobServiceClient();
+            var delegationKey = await GetDelegationKeyAsync(serviceClient, cancellationToken);
+
+            return names.ToDictionary(
+                name => name,
+                name => BuildReadUrl(name, delegationKey, serviceClient));
+        }
+
+        private async Task<UserDelegationKey> GetDelegationKeyAsync(BlobServiceClient serviceClient, CancellationToken cancellationToken)
+        {
 
             var now = DateTimeOffset.UtcNow;
             var startsOn = now.AddMinutes(-5);
@@ -34,6 +59,15 @@ namespace Infrastructure.ExternalServices
             };
 
             var delegationKey = await serviceClient.GetUserDelegationKeyAsync(keyOptions, cancellationToken);
+            return delegationKey.Value;
+        }
+
+        private Uri BuildReadUrl(string blobName, UserDelegationKey delegationKey, BlobServiceClient serviceClient)
+        {
+            var blobClient = _containerClient.GetBlobClient(blobName);
+            var now = DateTimeOffset.UtcNow;
+            var startsOn = now.AddMinutes(-5);
+            var expiresOn = now.AddMinutes(5);
 
             var sas = new BlobSasBuilder
             {
@@ -48,7 +82,7 @@ namespace Infrastructure.ExternalServices
 
             return new BlobUriBuilder(blobClient.Uri)
             {
-                Sas = sas.ToSasQueryParameters(delegationKey.Value, serviceClient.AccountName)
+                Sas = sas.ToSasQueryParameters(delegationKey, serviceClient.AccountName)
             }.ToUri();
         }
         public async Task<string> UploadImageAsync(Stream image, string contentType, CancellationToken cancellationToken = default)
