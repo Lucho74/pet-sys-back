@@ -82,13 +82,6 @@ namespace Web.Controllers
             return Ok(pets);
         }
 
-        [HttpGet("{id:int}/image")]
-        public async Task<IActionResult> GetImage(int id, CancellationToken cancellationToken)
-        {
-            var url = await _petServices.GetImageUrlAsync(id, cancellationToken);
-            return Ok(new { url });
-        }
-
         [Authorize(Policy = Policies.Staff)]
         [HttpPut("{id:int}/image")]
         public async Task<IActionResult> UploadImage(int id, IFormFile file, CancellationToken cancellationToken)
